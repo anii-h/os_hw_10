@@ -1,0 +1,89 @@
+hw10 - synchronization
+repo: https://github.com/anii-h/os_hw_10
+
+problem 1 - broken counter (assignment1.c)
+code: https://github.com/anii-h/os_hw_10/blob/main/assignment1.c
+-------------------------------------------
+stadium w/ 4 turnstiles, each one lets in 1,000,000 fans, so expected is 4,000,000
+
+race gives way less than 4M (got 2,369,814 lol, 1.6M fans just vanished), mutex and
+spin give exactly 4M
+
+why:
+counter++ isnt one step, its load -> add 1 -> store. two threads can load the same
+value, both add 1, both store, so one increment just disappears. mutex/spinlock make
+that whole load-add-store a critical section so only one thread does it at a time,
+nothing gets lost
+
+
+problem 2 - bank account (assignment2.c)
+code: https://github.com/anii-h/os_hw_10/blob/main/assignment2.c
+-----------------------------------------
+4 deposit threads (balance++), 4 withdraw threads (balance--), final should be 0
+mode: mutex or spin, cs: short (just ++/--) or long (usleep(100) inside the lock)
+long cs only does 2000 ops per thread bc otherwise it takes forever
+
+
+all 4 end with balance 0
+
+my times (vm w/ 2 cores, 8 threads):
+  mutex short   real 0.454s   user 0.305s   sys 0.015s
+  spin short    real 0.979s   user 0.835s   sys 0.023s
+  mutex long    real 2.797s   user 0.077s   sys 0.234s
+  spin long     real 4.462s   user 4.000s   sys 0.101s
+
+why:
+short cs -> in theory spinlock is fine here, the lock gets freed almost instantly so
+spinning a bit is cheaper than sleeping + waking up thru the kernel. but on my vm spin
+was still 2x slower, bc its 8 threads on 2 cores: if the lock holder gets preempted,
+whoever is on the other core just spins its whole time slice for nothing.
+long cs -> spinning is way worse. the waiters burn cpu the whole 100us doing nothing,
+4s of user cpu vs 0.08s for mutex, and its even slower in real time (4.5s vs 2.8s) bc
+the spinners steal the cpu from the thread that actually has the lock. mutex just
+sleeps the waiters and frees the cpu. so spinning is bad when the cs is long, the
+holder sleeps / gets preempted, or there are more threads than cores
+
+
+problem 3 - bounded buffer (assignment3.c)
+code: https://github.com/anii-h/os_hw_10/blob/main/assignment3.c
+-------------------------------------------
+the bounded bakery: 3 bakers (producers), 2 customers (consumers), shelf of 8
+each baker bakes 10, so 30 total, each customer buys 15
+empty_slots starts at 8, full_slots at 0, buffer_mutex guards buffer/in_pos/out_pos
+
+
+why do we still need the mutex:
+semaphores only count how many slots are free/full, they dont stop 2 bakers (or 2
+customers) from being in the buffer at the same time. two bakers could read the same
+in_pos and write the same slot, one loaf gets overwritten. mutex makes read index +
+write slot + move index happen as one thing
+
+
+problem 4 - A -> B -> C (assignment4.c)
+code: https://github.com/anii-h/os_hw_10/blob/main/assignment4.c
+----------------------------------------
+relay race w/ a baton. semA starts at 1, semB and semC at 0
+each thread waits on its own sem, prints, posts the next ones (C posts A)
+i start C first on purpose and the order still holds
+
+
+output: A 0 B 0 C 0 A 1 B 1 C 1 ... always
+
+why not sleep():
+sleep just shifts timing, it doesnt guarantee anything. the scheduler can still delay
+or preempt any thread longer than the sleep (load, diff machine etc) so the order can
+break
+
+
+problem 5 - printer pool (assignment5.c)
+code: https://github.com/anii-h/os_hw_10/blob/main/assignment5.c
+-----------------------------------------
+3 printers (inkspresso, tonerella, jamzilla), 8 jobs
+sem printers starts at 3. a mutex guards the active counter + which printer is busy
+every line shows [x/3 busy], at the end it prints the peak
+
+
+what if:
+init to 1 -> basically a mutex, only one job prints at a time, other 2 printers sit idle
+init too big -> more jobs than printers get in at once, peak goes over 3, two jobs
+fighting over the same printer
